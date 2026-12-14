@@ -190,7 +190,12 @@ final class UKR_Core {
         global $wpdb;
         // A DB connection scoped lock prevents a manual retry and WP-Cron from sending the same lead concurrently.
         $lock = hash('sha256', DB_NAME.'|'.get_current_blog_id().'|ukr-lead|'.$id);
-        if ((string)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)',$lock)) !== '1') return false;
+        $acquired=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)',$lock));
+        if ((string)$acquired !== '1') {
+            if ($acquired === null && get_post_type($id)==='ukr_lead' && get_post_meta($id,'_ukr_status',true)!=='sent')
+                update_post_meta($id,'_ukr_last_error','db_delivery_lock_unavailable');
+            return false;
+        }
         try {
             return self::send_locked($id,$manual);
         } finally {
@@ -237,7 +242,7 @@ final class UKR_Core {
                 $next=max($next,(int)get_option(UKR_Telegram_Reliability::PAUSE,0));
                 continue;
             }
-            $result=UKR_Telegram_Reliability::deliver($token,$chat,$msg);
+            $result=UKR_Telegram_Reliability::deliver($token,$chat,$msg,$delivered);
             if ($result['ok']) { $delivered[$result['id']]=true; continue; }
             $failed[]=$result['id']; $errors[]=$result['error'];
             $permanent=$permanent || $result['permanent'];
