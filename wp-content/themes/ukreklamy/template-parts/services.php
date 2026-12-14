@@ -35,10 +35,11 @@ foreach ($services as $service) {
       $panel_id = 'ukr-sublist-' . $category->term_id;
       $cat_photo = absint(get_term_meta($category->term_id,'_ukr_cat_image',true));
       $cat_desc = trim(wp_strip_all_tags($category->description));
+      $expandable = !empty($children) || $cat_desc !== '';
     ?>
     <article class="service ukr-category<?php echo $ukr_cat_index >= 6 ? ' ukr-category--extra' : ''; ?>">
-      <?php if ($children): ?>
-      <button class="ukr-category-trigger" type="button" aria-expanded="false" aria-controls="<?php echo esc_attr($panel_id); ?>" aria-label="Переглянути послуги: <?php echo esc_attr($category->name); ?>">
+      <?php if ($expandable): ?>
+      <button class="ukr-category-trigger" type="button" aria-expanded="false" aria-controls="<?php echo esc_attr($panel_id); ?>" aria-label="<?php echo esc_attr(($children ? 'Переглянути послуги: ' : 'Переглянути опис: ').$category->name); ?>">
       <?php else: ?>
       <div class="ukr-category-static">
       <?php endif; ?>
@@ -48,14 +49,15 @@ foreach ($services as $service) {
         <div class="servicebody"><h3><?php echo esc_html($category->name); ?></h3>
           <p><?php echo esc_html($cat_desc); ?></p>
           <div class="servicefoot">
-            <span><?php echo $children ? ukr_copy('services_open','Переглянути послуги') : ukr_copy('services_empty_cat','Перелік уточнюється'); ?></span>
-            <?php if ($children): ?><span class="ukr-category-chevron" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span><?php endif; ?>
+            <span><?php echo $children ? ukr_copy('services_open','Переглянути послуги') : ($expandable ? 'Переглянути опис' : ukr_copy('services_empty_cat','Перелік уточнюється')); ?></span>
+            <?php if ($expandable): ?><span class="ukr-category-chevron" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span><?php endif; ?>
           </div>
         </div>
-      <?php if ($children): ?></button><?php else: ?></div><?php endif; ?>
-      <?php if ($children): ?>
+      <?php if ($expandable): ?></button><?php else: ?></div><?php endif; ?>
+      <?php if ($expandable): ?>
       <div class="ukr-subservices" id="<?php echo esc_attr($panel_id); ?>" aria-hidden="true" inert>
         <div class="ukr-subservices-inner"><ul class="ukr-subservices-list">
+          <?php if (!$children): ?><li class="ukr-category-empty-description"><?php echo esc_html(ukr_copy('services_empty_cat','Перелік уточнюється')); ?></li><?php endif; ?>
           <?php foreach ($children as $service): ?>
           <li><button class="ukr-subservice-btn" type="button" data-ukr-template="ukr-detail-<?php echo (int)$service->ID; ?>" data-ukr-title="<?php echo esc_attr(get_the_title($service)); ?>">
             <span><?php echo esc_html(get_the_title($service)); ?></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
