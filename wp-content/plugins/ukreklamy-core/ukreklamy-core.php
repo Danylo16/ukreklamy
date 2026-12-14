@@ -201,7 +201,14 @@ final class UKR_Core {
         if (get_post_type($id)!=='ukr_lead' || get_post_meta($id,'_ukr_status',true)==='sent') return false;
         if ((int)get_option(UKR_Telegram_Reliability::PAUSE,0)>time()) return false;
         if (!$manual && (int)get_post_meta($id,'_ukr_next_attempt',true)>time()) return false;
-        $attempts=(int)get_post_meta($id,'_ukr_attempts',true)+1;
+        $previous=(int)get_post_meta($id,'_ukr_attempts',true);
+        if (!$manual && $previous>=24) {
+            update_post_meta($id,'_ukr_status','failed');
+            update_post_meta($id,'_ukr_last_error','Вичерпано автоматичні спроби. Потрібне ручне повторне надсилання.');
+            UKR_Telegram_Reliability::alert($id);
+            return false;
+        }
+        $attempts=$previous+1;
         update_post_meta($id,'_ukr_attempts',$attempts);
         $token=defined('UKR_TELEGRAM_TOKEN')?trim((string)UKR_TELEGRAM_TOKEN):'';
         $chats=defined('UKR_TELEGRAM_CHAT_IDS')?array_filter(array_map('trim',explode(',',UKR_TELEGRAM_CHAT_IDS))):[];
@@ -259,12 +266,7 @@ final class UKR_Core {
                 ['relation'=>'OR',['key'=>'_ukr_next_attempt','compare'=>'NOT EXISTS'],
                     ['key'=>'_ukr_next_attempt','value'=>time(),'type'=>'NUMERIC','compare'=>'<=']]],
             'orderby'=>'date','order'=>'ASC']);
-        foreach ($leads as $post) {
-            if ((int)get_post_meta($post->ID,'_ukr_attempts',true)>=24) {
-                update_post_meta($post->ID,'_ukr_status','failed');
-                update_post_meta($post->ID,'_ukr_last_error','Вичерпано автоматичні спроби. Потрібне ручне повторне надсилання.');
-            } else self::send($post->ID);
-        }
+        foreach ($leads as $post) self::send($post->ID);
         // Independent channel: do not include customer contacts or comments in email.
         $alerts=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>30,
             'meta_query'=>[['key'=>'_ukr_status','value'=>['pending','failed'],'compare'=>'IN'],
