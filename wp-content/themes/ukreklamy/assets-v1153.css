@@ -11,3 +11,18 @@
 /* Filled Facebook glyph, properly scaled in the existing brand-style circle. */
 .contact .ukr-contact-custom-links .ukr-contact-link--facebook svg{width:25px;height:25px}
 @media(prefers-reduced-motion:reduce){#services .ukr-services-more,#services .ukr-services-more svg{transition:none!important;transform:none!important}}
+
+/* v1.17: consistent category previews; expanded cards retain all description text. */
+#services .ukr-category .servicebody > h3 {
+  line-height:1.2; min-height:2.4em; overflow-wrap:anywhere;
+}
+#services .ukr-category .servicebody > p {
+  line-height:1.5; min-height:3em; overflow-wrap:anywhere;
+}
+#services .ukr-category-trigger[aria-expanded="false"] .servicebody > p {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  overflow:hidden; max-height:3em;
+}
+#services .ukr-category-trigger[aria-expanded="true"] .servicebody > p {
+  display:block; max-height:none; overflow:visible;
+}
