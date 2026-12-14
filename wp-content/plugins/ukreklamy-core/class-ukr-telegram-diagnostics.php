@@ -22,13 +22,19 @@ final class UKR_Telegram_Diagnostics {
         if (!$cfg['token'] || !$cfg['ids']) return false;
         $text = 'UKreklamy — тестове сповіщення. Перевірка доставки з адмінпанелі WordPress. Це не заявка клієнта.';
         $ok = true;
-        foreach ($cfg['ids'] as $id) {
-            $res = wp_remote_post('https://api.telegram.org/bot'.rawurlencode($cfg['token']).'/sendMessage', [
-                'timeout' => 12, 'redirection' => 0, 'body' => ['chat_id' => $id, 'text' => $text],
-            ]);
-            $payload = !is_wp_error($res) ? json_decode(wp_remote_retrieve_body($res), true) : null;
-            if (is_wp_error($res) || wp_remote_retrieve_response_code($res) !== 200 || !is_array($payload) || empty($payload['ok'])) $ok = false;
+        $errors = [];
+        if ((int)get_option(UKR_Telegram_Reliability::PAUSE,0)>time()) {
+            update_option('ukr_telegram_test_errors_v117',['telegram_rate_limited'],false);
+            return false;
         }
+        foreach (array_unique(array_map([UKR_Telegram_Reliability::class,'resolve'],$cfg['ids'])) as $id) {
+            if ((int)get_option(UKR_Telegram_Reliability::PAUSE,0)>time()) {
+                $ok=false; $errors[]='telegram_rate_limited'; break;
+            }
+            $result=UKR_Telegram_Reliability::deliver($cfg['token'],$id,$text);
+            if (!$result['ok']) { $ok=false; $errors[]=$result['error']; }
+        }
+        update_option('ukr_telegram_test_errors_v117',array_unique($errors),false);
         return $ok;
     }
     public static function test_delivery(): void {
@@ -42,6 +48,13 @@ final class UKR_Telegram_Diagnostics {
         if (!current_user_can('manage_options')) wp_die('Недостатньо прав.');
         $cfg = self::config();
         $cron = wp_next_scheduled(UKR_Core::HOOK);
+        $health = get_option(UKR_Telegram_Reliability::HEALTH,[]);
+        $last = (int)get_option(UKR_Telegram_Reliability::LAST,0);
+        $map = get_option(UKR_Telegram_Reliability::MAP,[]);
+        $errors = get_option('ukr_telegram_test_errors_v117',[]);
+        $oldest = get_posts(['post_type'=>'ukr_lead','post_status'=>'private','numberposts'=>1,
+            'meta_query'=>[['key'=>'_ukr_status','value'=>['pending','failed'],'compare'=>'IN']],
+            'orderby'=>'date','order'=>'ASC']);
         $pending = get_posts([
             'post_type' => 'ukr_lead', 'post_status' => 'private', 'numberposts' => 25,
             'meta_query' => [['key' => '_ukr_status', 'value' => 'pending']],
@@ -58,6 +71,12 @@ final class UKR_Telegram_Diagnostics {
             <div class="notice <?php echo $result==='sent'?'notice-success':'notice-error'; ?>"><p><?php echo esc_html($result==='sent'?'Telegram підтвердив доставку тестового повідомлення до всіх налаштованих чатів.':'Telegram не підтвердив доставку до всіх чатів. Перевірте токен, Chat ID, права бота й журнали Docker.'); ?></p></div>
           <?php endif; ?>
           <table class="widefat striped"><tbody>
+            <tr><th>Остання перевірка getMe (не перевіряє доставку в чат)</th><td><?php echo !empty($health['checked']) ? esc_html(wp_date('d.m.Y H:i',(int)$health['checked']).' — '.(!empty($health['ok'])?'OK':($health['error']??'unknown'))) : 'Ще не виконано'; ?></td></tr>
+            <tr><th>Остання підтверджена відправка (включно з тестовою)</th><td><?php echo $last ? esc_html(wp_date('d.m.Y H:i',$last)) : 'Ще не зафіксовано'; ?></td></tr>
+            <tr><th>Відомі міграції Chat ID</th><td><?php echo is_array($map)?count($map):0; ?></td></tr>
+            <tr><th>Найстаріша недоставлена заявка</th><td><?php echo $oldest ? esc_html(get_the_date('d.m.Y H:i',$oldest[0])) : 'Немає'; ?></td></tr>
+            <tr><th>Помилки останнього тесту</th><td><?php echo is_array($errors)&&$errors ? esc_html(implode(', ',$errors)) : 'Не зафіксовано'; ?></td></tr>
+            <tr><th>Резервний email</th><td><?php echo is_email(defined('UKR_LEAD_ALERT_EMAIL') ? (string)UKR_LEAD_ALERT_EMAIL : (string)get_option('admin_email')) ? 'Адреса налаштована (доставку потрібно перевірити)' : 'Не налаштовано'; ?></td></tr>
             <tr><th>Токен у серверній конфігурації</th><td><?php echo $cfg['token'] ? 'Налаштований' : 'Відсутній'; ?></td></tr>
             <tr><th>Chat ID</th><td><?php echo $cfg['ids'] ? esc_html(count($cfg['ids']).' чат(ів) налаштовано') : 'Не налаштовано'; ?></td></tr>
             <tr><th>Повторна відправка WP-Cron</th><td><?php echo $cron ? esc_html('Заплановано: '.wp_date('d.m.Y H:i', $cron)) : 'Не заплановано — перевірте активацію плагіна'; ?></td></tr>
@@ -72,7 +91,7 @@ final class UKR_Telegram_Diagnostics {
             <?php submit_button('Надіслати одне тестове повідомлення у Telegram', 'secondary'); ?>
           </form>
           <?php endif; ?>
-          <p><strong>Важливо:</strong> WP-Cron запускається від відвідувань сайту. На production рекомендовано налаштувати системний cron для стабільних повторних спроб. У розділі «Заявки» є кнопка ручного повтору для недоставлених заявок.</p>
+          <p><strong>Важливо:</strong> WP-Cron запускається від відвідувань сайту; інтервал перевірки 5 хвилин. Email після 5 хвилин залежить від фактичного запуску cron і поштового транспорту. На production рекомендовано налаштувати системний cron для стабільних повторних спроб. У розділі «Заявки» є кнопка ручного повтору для недоставлених заявок.</p>
         </div>
         <?php
     }
