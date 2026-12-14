@@ -26,3 +26,5 @@
 #services .ukr-category-trigger[aria-expanded="true"] .servicebody > p {
   display:block; max-height:none; overflow:visible;
 }
+
+#services .ukr-category-empty-description{padding:12px 3px;color:var(--muted);font-size:13px}
