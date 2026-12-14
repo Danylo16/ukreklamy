@@ -264,23 +264,29 @@ final class UKR_Core {
         update_post_meta($id,'_ukr_sent_at',current_time('mysql',true));return true;
     }
     static function retry(): void {
-        $token=defined('UKR_TELEGRAM_TOKEN')?trim((string)UKR_TELEGRAM_TOKEN):'';
-        UKR_Telegram_Reliability::health($token);
-        $leads=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>30,
-            'meta_query'=>['relation'=>'AND',['key'=>'_ukr_status','value'=>'pending'],
-                ['relation'=>'OR',['key'=>'_ukr_next_attempt','compare'=>'NOT EXISTS'],
-                    ['key'=>'_ukr_next_attempt','value'=>time(),'type'=>'NUMERIC','compare'=>'<=']]],
-            'orderby'=>'date','order'=>'ASC']);
-        foreach ($leads as $post) self::send($post->ID);
-        // Independent channel: do not include customer contacts or comments in email.
-        $alerts=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>30,
+        $started=microtime(true);
+        // Fallback alerts must not wait behind network timeouts in the Telegram queue.
+        $alerts=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>10,
             'meta_query'=>[['key'=>'_ukr_status','value'=>['pending','failed'],'compare'=>'IN'],
                 ['key'=>'_ukr_alert_accepted','compare'=>'NOT EXISTS']],
             'date_query'=>[['column'=>'post_date_gmt','before'=>gmdate('Y-m-d H:i:s',time()-300),'inclusive'=>true]],
             'orderby'=>'date','order'=>'ASC']);
         foreach($alerts as $post) {
-            if (in_array(get_post_meta($post->ID,'_ukr_status',true),['pending','failed'],true))
-                UKR_Telegram_Reliability::alert($post->ID);
+            if (microtime(true)-$started>20) return;
+            UKR_Telegram_Reliability::alert($post->ID);
+        }
+        if (microtime(true)-$started>20) return;
+        $token=defined('UKR_TELEGRAM_TOKEN')?trim((string)UKR_TELEGRAM_TOKEN):'';
+        UKR_Telegram_Reliability::health($token);
+        if ((int)get_option(UKR_Telegram_Reliability::PAUSE,0)>time()) return;
+        $leads=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>10,
+            'meta_query'=>['relation'=>'AND',['key'=>'_ukr_status','value'=>'pending'],
+                ['relation'=>'OR',['key'=>'_ukr_next_attempt','compare'=>'NOT EXISTS'],
+                    ['key'=>'_ukr_next_attempt','value'=>time(),'type'=>'NUMERIC','compare'=>'<=']]],
+            'orderby'=>'date','order'=>'ASC']);
+        foreach ($leads as $post) {
+            if (microtime(true)-$started>20) break;
+            self::send($post->ID);
         }
     }
     static function lead_columns(array $cols): array {return ['cb'=>$cols['cb'],'title'=>'Заявка','ukr_contact'=>'Контакт','ukr_status'=>'Telegram','date'=>'Дата'];}
