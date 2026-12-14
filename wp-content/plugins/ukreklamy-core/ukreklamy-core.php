@@ -2,7 +2,7 @@
 /**
  * Plugin Name: UKreklamy Core
  * Description: Послуги, портфоліо, контакти, захищені заявки та сповіщення Telegram.
- * Version: 1.13.0
+ * Version: 1.17.0
  * Requires PHP: 8.1
  * Text Domain: ukreklamy
  */
@@ -11,8 +11,12 @@ require_once __DIR__ . '/class-ukr-service-catalog.php';
 require_once __DIR__ . '/class-ukr-hero-settings.php';
 require_once __DIR__ . '/class-ukr-site-content.php';
 require_once __DIR__ . '/class-ukr-editorial-sections.php';
+require_once __DIR__ . '/class-ukr-telegram-reliability.php';
 require_once __DIR__ . '/class-ukr-telegram-diagnostics.php';
 require_once __DIR__ . '/class-ukr-contact-links.php';
+require_once __DIR__ . '/class-ukr-typography.php';
+require_once __DIR__ . '/class-ukr-access.php';
+require_once __DIR__ . '/class-ukr-form-security.php';
 
 final class UKR_Core {
     const OPT = 'ukr_contacts';
@@ -26,6 +30,8 @@ final class UKR_Core {
         add_action('admin_init', [__CLASS__, 'settings']);
         add_action('rest_api_init', [__CLASS__, 'routes']);
         add_action(self::HOOK, [__CLASS__, 'retry']);
+        add_filter('cron_schedules', [__CLASS__, 'schedules']);
+        add_action('init', [__CLASS__, 'ensure_schedule']);
         add_filter('manage_ukr_lead_posts_columns', [__CLASS__, 'lead_columns']);
         add_action('manage_ukr_lead_posts_custom_column', [__CLASS__, 'lead_column'], 10, 2);
         add_action('admin_post_ukr_retry_lead', [__CLASS__, 'manual_retry']);
@@ -34,7 +40,16 @@ final class UKR_Core {
     }
     static function activate(): void {
         self::types(); flush_rewrite_rules();
-        if (!wp_next_scheduled(self::HOOK)) wp_schedule_event(time() + 300, 'hourly', self::HOOK);
+        self::ensure_schedule();
+    }
+    static function schedules(array $schedules): array {
+        $schedules['ukr_five_minutes'] = ['interval'=>300,'display'=>'UKreklamy: every five minutes'];
+        return $schedules;
+    }
+    static function ensure_schedule(): void {
+        if (wp_get_schedule(self::HOOK) === 'ukr_five_minutes') return;
+        wp_clear_scheduled_hook(self::HOOK);
+        wp_schedule_event(time()+300,'ukr_five_minutes',self::HOOK);
     }
     static function deactivate(): void { wp_clear_scheduled_hook(self::HOOK); flush_rewrite_rules(); }
     static function types(): void {
@@ -42,13 +57,16 @@ final class UKR_Core {
         register_post_type('ukr_service', [
             'labels'=>self::labels('Послуга','Послуги'), 'public'=>false, 'show_ui'=>true,'show_in_menu'=>true,
             'supports'=>['title','editor','thumbnail','page-attributes'],'menu_icon'=>'dashicons-hammer','show_in_rest'=>false,
+            'capability_type'=>['ukr_service','ukr_services'],'map_meta_cap'=>true,
         ]);
         register_post_type('ukr_work', [
             'labels'=>self::labels('Робота','Портфоліо'), 'public'=>false,'show_ui'=>true,
             'supports'=>['title','editor','thumbnail','page-attributes'],'menu_icon'=>'dashicons-format-gallery','show_in_rest'=>false,
+            'capability_type'=>['ukr_work','ukr_works'],'map_meta_cap'=>true,
         ]);
         register_post_type('ukr_lead', [
             'labels'=>self::labels('Заявка','Заявки'),'public'=>false,'show_ui'=>true,'show_in_menu'=>true,
+            'capability_type'=>['ukr_lead','ukr_leads'],
             'capabilities'=>['create_posts'=>'do_not_allow'],'map_meta_cap'=>true,
             'supports'=>['title'],'menu_icon'=>'dashicons-email-alt', 'show_in_rest'=>false,
         ]);
@@ -88,7 +106,7 @@ final class UKR_Core {
             update_post_meta($post_id,'_ukr_gallery',implode(',',$ids));
         }
     }
-    static function menu(): void { add_options_page('Контакти UKreklamy','Контакти UKreklamy','manage_options','ukr-contacts',[__CLASS__,'contacts_page']); }
+    static function menu(): void { add_submenu_page('ukr-homepage','Контакти UKreklamy','Контакти UKreklamy',UKR_Access::EDIT,'ukr-contacts',[__CLASS__,'contacts_page']); }
     static function fields(): array { return ['phone'=>'Телефон','instagram'=>'Instagram URL','telegram'=>'Telegram URL','address'=>'Адреса','email'=>'Email','facebook'=>'Facebook URL']; }
     static function settings(): void {
         register_setting('ukr_contacts_group',self::OPT,['type'=>'array','sanitize_callback'=>[__CLASS__,'sanitize_contacts'],'default'=>[]]);
@@ -103,7 +121,7 @@ final class UKR_Core {
         return $out;
     }
     static function contacts_page(): void {
-        if (!current_user_can('manage_options')) return;
+        if (!current_user_can(UKR_Access::EDIT)) return;
         $values=get_option(self::OPT,[]);
         echo '<div class="wrap"><h1>Контакти UKreklamy</h1><form action="options.php" method="post">';
         settings_fields('ukr_contacts_group'); echo '<table class="form-table"><tbody>';
@@ -135,8 +153,8 @@ final class UKR_Core {
         $submitted=sanitize_text_field((string)($data['token']??''));
         if (!$cookie || !$submitted || !hash_equals($cookie,$submitted) || !wp_verify_nonce($submitted,'ukr_form')) return new WP_Error('csrf','Оновіть сторінку та спробуйте знову',['status'=>403]);
         if (!empty($data['website'])) return new WP_Error('spam','Запит не прийнято',['status'=>400]);
-        if (!empty($data['started']) && time()-(int)$data['started']<3) return new WP_Error('too_fast','Перевірте форму та повторіть спробу',['status'=>429]);
-        $ip=(string)($_SERVER['REMOTE_ADDR']??'unknown');
+        // A mandatory timing check is handled by UKR_Form_Security.
+        $ip=UKR_Form_Security::client_ip();
         $channel=sanitize_key((string)($data['channel']??''));
         $contact=sanitize_text_field((string)($data['contact']??''));
         $comment=sanitize_textarea_field((string)($data['comment']??''));
@@ -152,6 +170,8 @@ final class UKR_Core {
         $existing=(int)get_option($dedupe,0);
         if ($existing) return new WP_REST_Response(['saved'=>true,'id'=>$existing,'message'=>'Заявку вже збережено. Повторно відправляти не потрібно.'],200);
         if (!self::rate_limit($ip)) return new WP_Error('rate_limit','Забагато запитів. Спробуйте пізніше',['status'=>429]);
+        $security=UKR_Form_Security::check($request,$data,$ip,$channel,$contact);
+        if (is_wp_error($security)) return $security;
         if (!add_option($dedupe,'pending','','no')) {
             return new WP_Error('processing','Заявка вже обробляється. Не надсилайте її повторно',['status'=>409]);
         }
@@ -166,51 +186,107 @@ final class UKR_Core {
         self::send($id);
         return new WP_REST_Response(['saved'=>true,'id'=>$id,'message'=>'Заявку збережено. Ми опрацюємо її; якщо сповіщення затримується, система спробує знову.'],201);
     }
-    static function send(int $id): bool {
+    static function send(int $id, bool $manual=false): bool {
+        global $wpdb;
+        // A DB connection scoped lock prevents a manual retry and WP-Cron from sending the same lead concurrently.
+        $lock = hash('sha256', DB_NAME.'|'.get_current_blog_id().'|ukr-lead|'.$id);
+        $acquired=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)',$lock));
+        if ((string)$acquired !== '1') {
+            if ($acquired === null && get_post_type($id)==='ukr_lead' && get_post_meta($id,'_ukr_status',true)!=='sent')
+                update_post_meta($id,'_ukr_last_error','db_delivery_lock_unavailable');
+            return false;
+        }
+        try {
+            return self::send_locked($id,$manual);
+        } finally {
+            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));
+        }
+    }
+    private static function send_locked(int $id, bool $manual): bool {
         if (get_post_type($id)!=='ukr_lead' || get_post_meta($id,'_ukr_status',true)==='sent') return false;
-        $attempts=(int)get_post_meta($id,'_ukr_attempts',true);
-        update_post_meta($id,'_ukr_attempts',$attempts+1);
-        $token=defined('UKR_TELEGRAM_TOKEN')?UKR_TELEGRAM_TOKEN:'';
+        if ((int)get_option(UKR_Telegram_Reliability::PAUSE,0)>time()) return false;
+        if (!$manual && (int)get_post_meta($id,'_ukr_next_attempt',true)>time()) return false;
+        $previous=(int)get_post_meta($id,'_ukr_attempts',true);
+        if (!$manual && $previous>=24) {
+            update_post_meta($id,'_ukr_status','failed');
+            update_post_meta($id,'_ukr_last_error','Вичерпано автоматичні спроби. Потрібне ручне повторне надсилання.');
+            UKR_Telegram_Reliability::alert($id);
+            return false;
+        }
+        $attempts=$previous+1;
+        update_post_meta($id,'_ukr_attempts',$attempts);
+        $token=defined('UKR_TELEGRAM_TOKEN')?trim((string)UKR_TELEGRAM_TOKEN):'';
         $chats=defined('UKR_TELEGRAM_CHAT_IDS')?array_filter(array_map('trim',explode(',',UKR_TELEGRAM_CHAT_IDS))):[];
         $pending=(string)get_post_meta($id,'_ukr_pending_chats',true);
-        if ($pending!=='') $chats=array_filter(array_map('trim',explode(',',$pending))); 
-        if (!$token || !$chats) { update_post_meta($id,'_ukr_status','pending'); update_post_meta($id,'_ukr_last_error','Telegram ще не налаштований'); return false; }
+        if ($pending!=='') $chats=array_filter(array_map('trim',explode(',',$pending)));
+        $chats=array_values(array_unique(array_map([UKR_Telegram_Reliability::class,'resolve'],array_filter($chats,[UKR_Telegram_Reliability::class,'valid_id']))));
+        if (!$token || !$chats) {
+            update_post_meta($id,'_ukr_status','failed');
+            update_post_meta($id,'_ukr_last_error','telegram_not_configured');
+            UKR_Telegram_Reliability::alert($id);
+            return false;
+        }
         $channel=get_post_meta($id,'_ukr_channel',true)==='telegram'?'Telegram':'Телефон';
         $service_id=(int)get_post_meta($id,'_ukr_service_id',true);
         $service_name=(string)get_post_meta($id,'_ukr_service_name',true);
         if (!$service_name && $service_id && get_post_type($service_id)==='ukr_service') $service_name=get_the_title($service_id);
         $service_line=$service_name ? 'Послуга: '.$service_name."\n" : '';
         $msg="Нова заявка #{$id}\n{$service_line}Канал зв'язку: {$channel}\nКонтакт: ".get_post_meta($id,'_ukr_contact',true)."\nКоментар: ".(get_post_meta($id,'_ukr_comment',true)?:'—')."\nДата: ".get_the_date('d.m.Y H:i',$id);
-        $failed=[];
+        $failed=[]; $errors=[]; $delivered=[]; $permanent=false;
+        $next=time()+UKR_Telegram_Reliability::delay($attempts);
         foreach ($chats as $chat) {
-            $res=wp_remote_post('https://api.telegram.org/bot'.rawurlencode($token).'/sendMessage',[
-                'timeout'=>12,'redirection'=>0,'body'=>['chat_id'=>$chat,'text'=>$msg],
-            ]);
-            $json=!is_wp_error($res)?json_decode(wp_remote_retrieve_body($res),true):null;
-            if (is_wp_error($res)||wp_remote_retrieve_response_code($res)!==200||!is_array($json)||empty($json['ok'])) $failed[]=$chat;
+            $chat=UKR_Telegram_Reliability::resolve($chat);
+            if (isset($delivered[$chat])) continue;
+            if ((int)get_option(UKR_Telegram_Reliability::PAUSE,0)>time()) {
+                $failed[]=$chat; $errors[]='telegram_rate_limited';
+                $next=max($next,(int)get_option(UKR_Telegram_Reliability::PAUSE,0));
+                continue;
+            }
+            $result=UKR_Telegram_Reliability::deliver($token,$chat,$msg,$delivered);
+            if ($result['ok']) { $delivered[$result['id']]=true; continue; }
+            $failed[]=$result['id']; $errors[]=$result['error'];
+            $permanent=$permanent || $result['permanent'];
+            $next=max($next,time()+$result['retry']);
         }
+        $failed=array_values(array_diff(array_unique(array_map([UKR_Telegram_Reliability::class,'resolve'],$failed)),array_keys($delivered)));
         if ($failed) {
-            update_post_meta($id,'_ukr_status','pending');
-            update_post_meta($id,'_ukr_last_error','Не доставлено у '.count($failed).' чат(и); буде повторено');
-            // Retry only failed destinations: never resend to managers already notified.
+            $stop=$permanent || $attempts>=24;
+            update_post_meta($id,'_ukr_status',$stop?'failed':'pending');
+            update_post_meta($id,'_ukr_last_error',implode(', ',array_unique($errors)));
             update_post_meta($id,'_ukr_pending_chats',implode(',',$failed));
+            update_post_meta($id,'_ukr_next_attempt',$next);
+            if ($stop) UKR_Telegram_Reliability::alert($id);
             return false;
         }
         update_post_meta($id,'_ukr_pending_chats','');
         update_post_meta($id,'_ukr_status','sent'); delete_post_meta($id,'_ukr_last_error');
+        delete_post_meta($id,'_ukr_next_attempt');
         update_post_meta($id,'_ukr_sent_at',current_time('mysql',true));return true;
     }
     static function retry(): void {
-        $leads=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>30,
-            'meta_query'=>[['key'=>'_ukr_status','value'=>'pending']],'orderby'=>'date','order'=>'ASC']);
+        $started=microtime(true);
+        // Fallback alerts must not wait behind network timeouts in the Telegram queue.
+        $alerts=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>10,
+            'meta_query'=>[['key'=>'_ukr_status','value'=>['pending','failed'],'compare'=>'IN'],
+                ['key'=>'_ukr_alert_accepted','compare'=>'NOT EXISTS']],
+            'date_query'=>[['column'=>'post_date_gmt','before'=>gmdate('Y-m-d H:i:s',time()-300),'inclusive'=>true]],
+            'orderby'=>'date','order'=>'ASC']);
+        foreach($alerts as $post) {
+            if (microtime(true)-$started>20) return;
+            UKR_Telegram_Reliability::alert($post->ID);
+        }
+        if (microtime(true)-$started>20) return;
+        $token=defined('UKR_TELEGRAM_TOKEN')?trim((string)UKR_TELEGRAM_TOKEN):'';
+        UKR_Telegram_Reliability::health($token);
+        if ((int)get_option(UKR_Telegram_Reliability::PAUSE,0)>time()) return;
+        $leads=get_posts(['post_type'=>'ukr_lead','post_status'=>'private','posts_per_page'=>10,
+            'meta_query'=>['relation'=>'AND',['key'=>'_ukr_status','value'=>'pending'],
+                ['relation'=>'OR',['key'=>'_ukr_next_attempt','compare'=>'NOT EXISTS'],
+                    ['key'=>'_ukr_next_attempt','value'=>time(),'type'=>'NUMERIC','compare'=>'<=']]],
+            'orderby'=>'date','order'=>'ASC']);
         foreach ($leads as $post) {
-            if ((int) get_post_meta($post->ID, '_ukr_attempts', true) >= 24) {
-                // Do not let exhausted old leads starve newer ones in the next WP-Cron run.
-                update_post_meta($post->ID, '_ukr_status', 'failed');
-                update_post_meta($post->ID, '_ukr_last_error', 'Вичерпано автоматичні спроби. Потрібне ручне повторне надсилання.');
-            } else {
-                self::send($post->ID);
-            }
+            if (microtime(true)-$started>20) break;
+            self::send($post->ID);
         }
     }
     static function lead_columns(array $cols): array {return ['cb'=>$cols['cb'],'title'=>'Заявка','ukr_contact'=>'Контакт','ukr_status'=>'Telegram','date'=>'Дата'];}
@@ -237,7 +313,7 @@ final class UKR_Core {
     static function manual_retry(): void {
         $id=absint($_GET['id']??0);
         if (!current_user_can('edit_post',$id)||!check_admin_referer('ukr_retry_'.$id)) wp_die('Недостатньо прав');
-        self::send($id);wp_safe_redirect(get_edit_post_link($id,'raw'));exit;
+        self::send($id,true);wp_safe_redirect(get_edit_post_link($id,'raw'));exit;
     }
     static function admin_notice(): void {
         if (!current_user_can('manage_options')) return;
@@ -245,6 +321,7 @@ final class UKR_Core {
     }
     static function lock_lead(array $data,array $postarr): array { return $data; }
 }
+UKR_Access::boot();
 UKR_Core::boot();
 UKR_Service_Catalog::boot();
 register_activation_hook(__FILE__,['UKR_Core','activate']);
