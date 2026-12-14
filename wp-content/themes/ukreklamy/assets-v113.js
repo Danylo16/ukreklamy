@@ -11,36 +11,64 @@
     const next = root.querySelector(nextSel);
     const counter = root.querySelector(counterSel);
     if (!track || !items.length) return;
+    const isWorks = root.dataset.ukrCarousel === 'works';
+    const max = () => Math.max(0, track.scrollWidth - track.clientWidth);
     const coords = () => {
-      const {left} = track.getBoundingClientRect();
-      const pos = items.map(el => el.getBoundingClientRect().left - left + track.scrollLeft);
-      return pos;
+      const rect = track.getBoundingClientRect();
+      const left = rect.left + track.clientLeft;
+      const limit = max();
+      const points = [0, ...items.map(el => {
+        const card = el.getBoundingClientRect();
+        const start = card.left - left + track.scrollLeft;
+        const aligned = isWorks ? start - (track.clientWidth - card.width) / 2 : start;
+        return Math.max(0, Math.min(limit, aligned));
+      }), limit].sort((a,b) => a-b);
+      return points.filter((p,i) => !i || p - points[i-1] > 2);
     };
     const position = () => {
-      const points = coords();
-      let idx = 0;
-      for (let i = 0; i < points.length; i++) {
-        if (points[i] <= track.scrollLeft + 6) idx = i;
-      }
-      return idx;
+      const left = track.getBoundingClientRect().left;
+      const anchor = isWorks ? left + track.clientWidth / 2 : left;
+      return items.reduce((best, el, i) => {
+        const distance = item => {
+          const r = item.getBoundingClientRect();
+          return Math.abs(r.left + (isWorks ? r.width / 2 : 0) - anchor);
+        };
+        return distance(el) < distance(items[best]) ? i : best;
+      }, 0);
     };
     let scheduled = 0;
+    let targetLeft = null;
+    let targetTimer = 0;
+    const clearTarget = () => {
+      targetLeft = null;
+      clearTimeout(targetTimer);
+    };
     const refresh = () => {
       scheduled = 0;
-      const noOverflow = track.scrollWidth <= track.clientWidth + 3;
+      const noOverflow = max() <= 3;
       root.classList.toggle('is-static', noOverflow);
       const idx = position();
-      if (prev) prev.disabled = noOverflow || track.scrollLeft <= 3;
-      if (next) next.disabled = noOverflow || track.scrollLeft + track.clientWidth >= track.scrollWidth - 3;
+      if (prev) prev.disabled = noOverflow || (targetLeft ?? track.scrollLeft) <= 3;
+      if (next) next.disabled = noOverflow || (targetLeft ?? track.scrollLeft) >= max() - 3;
       if (counter) counter.textContent = `${idx+1} / ${items.length}`;
     };
     const schedule = () => { if (!scheduled) scheduled = requestAnimationFrame(refresh); };
     const go = dir => {
       const points = coords();
-      const index = position();
-      const target = Math.max(0, Math.min(items.length - 1, index + dir));
-      track.scrollTo({left:points[target],behavior:behavior()});
+      const current = targetLeft ?? track.scrollLeft;
+      const destination = dir > 0
+        ? points.find(p => p > current + 3)
+        : [...points].reverse().find(p => p < current - 3);
+      if (destination === undefined) { clearTarget(); refresh(); return; }
+      targetLeft = destination;
+      clearTimeout(targetTimer);
+      track.scrollTo({left: destination, behavior: behavior()});
+      targetTimer = setTimeout(() => {clearTarget(); refresh();}, 650);
+      refresh();
     };
+    track.addEventListener('pointerdown', clearTarget, {passive:true});
+    track.addEventListener('wheel', clearTarget, {passive:true});
+    track.addEventListener('scrollend', () => { clearTarget(); refresh(); });
     prev?.addEventListener('click', () => go(-1));
     next?.addEventListener('click', () => go(1));
     track.addEventListener('keydown', e => {
@@ -54,7 +82,7 @@
     observer?.observe(track);
     track.querySelectorAll('img').forEach(img => img.addEventListener('load', schedule, {once:true}));
     refresh();
-    return () => { window.removeEventListener('resize', schedule); observer?.disconnect(); if (scheduled) cancelAnimationFrame(scheduled); };
+    return () => { window.removeEventListener('resize', schedule); observer?.disconnect(); clearTarget(); if (scheduled) cancelAnimationFrame(scheduled); };
   }
   // Clients already have handlers in assets-v19.js; only update no-overflow layout.
   const clients = document.querySelector('[data-ukr-carousel="clients"]');
