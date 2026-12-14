@@ -54,11 +54,12 @@ final class UKR_Telegram_Reliability {
         ]);
         return self::classify($response);
     }
-    static function deliver(string $token, string $id, string $message): array {
+    static function deliver(string $token, string $id, string $message, array $already = []): array {
         $id = self::resolve($id);
         $result = self::request($token,'sendMessage',['chat_id'=>$id,'text'=>$message]);
         if ($result['migrate'] !== '' && self::remember($id,$result['migrate'])) {
             $id = self::resolve($id);
+            if (isset($already[$id])) return ['ok'=>true,'id'=>$id,'error'=>'','retry'=>0,'migrate'=>'','permanent'=>false];
             $result = self::request($token,'sendMessage',['chat_id'=>$id,'text'=>$message]);
         }
         $result['id'] = $id;
@@ -81,7 +82,7 @@ final class UKR_Telegram_Reliability {
     }
     static function health(string $token): void {
         $last = get_option(self::HEALTH,[]);
-        if (is_array($last) && (int)($last['checked']??0)>time()-3600) return;
+        if ((int)get_option(self::PAUSE,0)>time() || (is_array($last) && (int)($last['checked']??0)>time()-3600)) return;
         $r = $token === '' ? ['ok'=>false,'error'=>'not_configured'] : self::request($token,'getMe');
         update_option(self::HEALTH,['checked'=>time(),'ok'=>$r['ok'],'error'=>$r['error']],false);
     }
