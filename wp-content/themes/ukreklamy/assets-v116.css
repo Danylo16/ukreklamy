@@ -110,3 +110,78 @@
   .ukr-works-v114 .ukr-work-flip-card.is-flipped .ukr-work-face-front { opacity:0;visibility:hidden; }
   .ukr-works-v114 .ukr-work-flip-card.is-flipped .ukr-work-face-back { opacity:1;visibility:visible; }
 }
+
+/* v1.17 — bounded case summaries and stable, smoothly reversible card flip.
+   Cards remain 300px desktop / 280px mobile; no text can push the CTA away. */
+.ukr-works-v114 .ukr-work-face-back {
+  box-sizing:border-box;
+  display:flex;
+  flex-direction:column;
+  gap:0;
+  padding:18px 20px 16px;
+  min-width:0;
+}
+.ukr-works-v114 .ukr-work-face-back .ukr-work-back-top {
+  flex:0 0 auto;
+  min-width:0;
+}
+.ukr-works-v114 .ukr-work-face-back h3 {
+  flex:0 0 auto;
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  line-clamp:2;
+  font-size:clamp(19px,1.65vw,23px);
+  line-height:1.16;
+  max-height:2.32em;
+  margin:12px 0 8px;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+}
+.ukr-works-v114 .ukr-work-face-back p {
+  flex:0 0 auto;
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:3;
+  line-clamp:3;
+  font-size:13px;
+  line-height:1.5;
+  max-height:4.5em;
+  margin:0 0 12px;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+}
+.ukr-works-v114 .ukr-work-face-back .ukr-work-open,
+.ukr-works-v114 .ukr-work-face-back .ukr-work-no-photos {
+  flex:0 0 auto;
+  margin-top:auto;
+  min-height:40px;
+  padding:10px 0;
+  line-height:1.35;
+}
+.ukr-works-v114 .ukr-work-face-back .ukr-work-open svg {
+  flex:0 0 18px;
+  width:18px;
+  height:18px;
+}
+.ukr-works-v114 .ukr-work-flip-card:focus-within {
+  outline:none;
+}
+.ukr-works-v114 .ukr-work-flip-card:has(:focus-visible) {
+  outline:2px solid rgba(213,25,49,.66);
+  outline-offset:2px;
+}
+@media (max-width:760px) {
+  .ukr-works-v114 .ukr-work-face-back { padding:15px 16px 14px; }
+  .ukr-works-v114 .ukr-work-face-back h3 { font-size:19px; margin-top:10px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .ukr-works-v114 .ukr-work-flipper {
+    -webkit-transition:-webkit-transform .64s cubic-bezier(.42,0,.22,1) !important;
+    transition:transform .64s cubic-bezier(.42,0,.22,1) !important;
+    transform-origin:50% 50%;
+  }
+  .ukr-works-v114 .ukr-work-flip-card.is-flipped .ukr-work-flip-trigger img {
+    transform:scale(1) !important;
+  }
+}
