@@ -71,13 +71,21 @@ final class UKR_Telegram_Reliability {
         return min(3600, 300 * (2 ** min(4,max(0,$attempts-1))));
     }
     static function alert(int $id): void {
-        if (get_post_meta($id,'_ukr_alert_accepted',true)) return;
-        $recipient = defined('UKR_LEAD_ALERT_EMAIL') ? (string)UKR_LEAD_ALERT_EMAIL : (string)get_option('admin_email');
-        if (!is_email($recipient)) return;
-        $url = admin_url('post.php?post='.$id.'&action=edit');
-        if (wp_mail($recipient,'UKreklamy: заявка #'.$id.' не доставлена в Telegram',
-            "Перевірте заявку в захищеній адмінпанелі: ".$url)) {
-            update_post_meta($id,'_ukr_alert_accepted',time());
+        global $wpdb;
+        $lock=hash('sha256',DB_NAME.'|'.get_current_blog_id().'|ukr-email-alert|'.$id);
+        if ((string)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$lock))!=='1') return;
+        try {
+            if (get_post_meta($id,'_ukr_alert_accepted',true) ||
+                !in_array(get_post_meta($id,'_ukr_status',true),['pending','failed'],true)) return;
+            $recipient = defined('UKR_LEAD_ALERT_EMAIL') ? (string)UKR_LEAD_ALERT_EMAIL : (string)get_option('admin_email');
+            if (!is_email($recipient)) return;
+            $url = admin_url('post.php?post='.$id.'&action=edit');
+            if (wp_mail($recipient,'UKreklamy: заявка #'.$id.' не доставлена в Telegram',
+                "Перевірте актуальний статус заявки в захищеній адмінпанелі: ".$url)) {
+                update_post_meta($id,'_ukr_alert_accepted',time());
+            }
+        } finally {
+            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));
         }
     }
     static function health(string $token): void {
